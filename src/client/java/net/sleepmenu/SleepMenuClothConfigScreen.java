@@ -59,6 +59,18 @@ final class SleepMenuClothConfigScreen {
             .setSaveConsumer(value -> config.weatherChangeLimit = value)
             .build());
 
+        general.addEntry(entries.startBooleanToggle(Component.literal("Allow Straw Bed"), config.allowStrawBed)
+            .setDefaultValue(false)
+            .setTooltip(Component.literal("Allow players to use Sleep Menu while standing on a straw bed."))
+            .setSaveConsumer(value -> config.allowStrawBed = value)
+            .build());
+
+        general.addEntry(entries.startBooleanToggle(Component.literal("Destroy Straw Bed On Use"), config.destroyStrawBedOnUse)
+            .setDefaultValue(false)
+            .setTooltip(Component.literal("Destroy the straw bed after a successful Sleep Menu action."))
+            .setSaveConsumer(value -> config.destroyStrawBedOnUse = value)
+            .build());
+
         general.addEntry(entries.startEnumSelector(
                 Component.literal("No LuckPerms Access"),
                 SleepMenuMod.NoLuckPermsAccessMode.class,

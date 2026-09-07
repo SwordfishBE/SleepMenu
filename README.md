@@ -1,7 +1,7 @@
 # SleepMenu
 
 SleepMenu is a server-side Fabric mod for Minecraft.
-Players standing on a bed get a clickable chat menu to change time and weather.
+Players standing on a bed get a clickable chat menu to change time and weather. Optional straw bed support adds a portable way to use the menu without changing your respawn point.
 
 Stand on a bed, click your choice, and shape the sky: day, night, clear, rain, or thunder.
 
@@ -76,6 +76,8 @@ Config file: `config/sleepmenu.json`
   "antiSpamWindowTicks": 12000,
   "timeChangeLimit": 4,
   "weatherChangeLimit": 4,
+  "allowStrawBed": false,
+  "destroyStrawBedOnUse": false,
   "noLuckPermsAccess": "EVERYONE"
 }
 ```
@@ -84,7 +86,17 @@ Config file: `config/sleepmenu.json`
 - `antiSpamWindowTicks`: shared anti-spam window for successful changes across all players. Default `12000` ticks = 10 minutes.
 - `timeChangeLimit`: maximum successful time changes allowed inside the anti-spam window. Set `0` to disable.
 - `weatherChangeLimit`: maximum successful weather changes allowed inside the anti-spam window. Set `0` to disable.
+- `allowStrawBed`: allow SleepMenu while standing on a placed straw bed. Default `false`.
+- `destroyStrawBedOnUse`: consume the straw bed without dropping an item after a successful time or weather change. Only applies when `allowStrawBed` is `true`; regular beds are unaffected. Default `false`.
 - `noLuckPermsAccess`: `EVERYONE` or `OP_ONLY`.
+
+### Straw beds
+
+Set `allowStrawBed` to `true`, place a straw bed, and stand on it to use the same menu as a regular bed. Using SleepMenu does not change your existing respawn point. The same permissions, cooldown, and anti-spam limits apply.
+
+Leave `destroyStrawBedOnUse` set to `false` for reusable access, or set both options to `true` for single-use access. Opening the menu or attempting a blocked action does not consume the straw bed. This option controls SleepMenu actions only; normal sleeping keeps its vanilla behavior.
+
+After editing the server config, run `/sleepmenu reload` to apply the changes.
 
 ---
 

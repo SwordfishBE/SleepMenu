@@ -16,6 +16,7 @@ import net.fabricmc.loader.api.Version;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
@@ -24,8 +25,11 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.permissions.PermissionSet;
 import net.minecraft.server.permissions.Permissions;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.Blocks;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -184,7 +188,7 @@ public class SleepMenuMod implements ModInitializer {
             online.add(uuid);
 
             PlayerMenuState state = states.computeIfAbsent(uuid, ignored -> new PlayerMenuState());
-            boolean onBed = isStandingOnBed(player);
+            boolean onBed = getSupportedBed(player) != null;
 
             if (onBed && !state.onBed) {
                 state.onBed = true;
@@ -221,7 +225,7 @@ public class SleepMenuMod implements ModInitializer {
     private boolean openMenuForPlayer(ServerPlayer player, boolean fromCommand) {
         if (!isStandingOnBed(player)) {
             if (fromCommand) {
-                player.sendSystemMessage(Component.literal("Stand on a bed to use Sleep Menu."));
+                player.sendSystemMessage(Component.literal("Stand on " + getBedUseLabel() + " to use Sleep Menu."));
             }
             return false;
         }
@@ -262,8 +266,9 @@ public class SleepMenuMod implements ModInitializer {
 
     private boolean executeAction(CommandSourceStack source, ServerPlayer player, MenuAction action, boolean fromDirectSet) {
         MinecraftServer server = source.getServer();
-        if (!isStandingOnBed(player)) {
-            player.sendOverlayMessage(Component.literal("Stand on a bed to use Sleep Menu."));
+        SupportedBed supportedBed = getSupportedBed(player);
+        if (supportedBed == null) {
+            player.sendOverlayMessage(Component.literal("Stand on " + getBedUseLabel() + " to use Sleep Menu."));
             return false;
         }
 
@@ -305,6 +310,7 @@ public class SleepMenuMod implements ModInitializer {
         lastActionTickByPlayer.put(player.getUUID(), nowTick);
         recordSuccessfulAction(action.type, nowTick);
         broadcastAction(server, player, action.broadcastMessage);
+        destroyStrawBedAfterUse(player, supportedBed);
 
         if (fromDirectSet) {
             player.sendOverlayMessage(Component.literal("Applied: " + action.label));
@@ -396,13 +402,47 @@ public class SleepMenuMod implements ModInitializer {
     }
 
     private boolean isStandingOnBed(ServerPlayer player) {
-        BlockState feet = player.level().getBlockState(player.blockPosition());
-        if (feet.is(BlockTags.BEDS)) {
-            return true;
+        return getSupportedBed(player) != null;
+    }
+
+    private SupportedBed getSupportedBed(ServerPlayer player) {
+        SupportedBed feet = getSupportedBedAt(player, player.blockPosition());
+        if (feet != null) {
+            return feet;
         }
 
-        BlockState below = player.level().getBlockState(player.blockPosition().below());
-        return below.is(BlockTags.BEDS);
+        return getSupportedBedAt(player, player.blockPosition().below());
+    }
+
+    private SupportedBed getSupportedBedAt(ServerPlayer player, BlockPos pos) {
+        BlockState state = player.level().getBlockState(pos);
+        if (state.is(BlockTags.BEDS)) {
+            return new SupportedBed(pos, false);
+        }
+
+        if (config.allowStrawBed && state.is(Blocks.STRAW_BED)) {
+            return new SupportedBed(pos, true);
+        }
+
+        return null;
+    }
+
+    private void destroyStrawBedAfterUse(ServerPlayer player, SupportedBed supportedBed) {
+        if (!supportedBed.strawBed() || !config.destroyStrawBedOnUse) {
+            return;
+        }
+
+        BlockState state = player.level().getBlockState(supportedBed.pos());
+        if (!state.is(Blocks.STRAW_BED)) {
+            return;
+        }
+
+        player.level().playSound(null, supportedBed.pos(), SoundEvents.STRAW_BED_BREAK_LEAVE, SoundSource.BLOCKS, 1.0F, 1.0F);
+        player.level().setBlockAndUpdate(supportedBed.pos(), Blocks.AIR.defaultBlockState());
+    }
+
+    private String getBedUseLabel() {
+        return config.allowStrawBed ? "a bed or straw bed" : "a bed";
     }
 
     private static Map<String, MenuAction> buildActionIndex() {
@@ -445,6 +485,9 @@ public class SleepMenuMod implements ModInitializer {
     private static final class PlayerMenuState {
         private boolean onBed;
         private int hintTicker;
+    }
+
+    private record SupportedBed(BlockPos pos, boolean strawBed) {
     }
 
     private enum ActionType {
@@ -697,6 +740,8 @@ public class SleepMenuMod implements ModInitializer {
         int antiSpamWindowTicks = 12000;
         int timeChangeLimit = 4;
         int weatherChangeLimit = 4;
+        boolean allowStrawBed = false;
+        boolean destroyStrawBedOnUse = false;
         String noLuckPermsAccess = "EVERYONE";
         transient NoLuckPermsAccessMode noLuckPermsAccessMode = NoLuckPermsAccessMode.EVERYONE;
 
@@ -728,6 +773,8 @@ public class SleepMenuMod implements ModInitializer {
             copy.antiSpamWindowTicks = antiSpamWindowTicks;
             copy.timeChangeLimit = timeChangeLimit;
             copy.weatherChangeLimit = weatherChangeLimit;
+            copy.allowStrawBed = allowStrawBed;
+            copy.destroyStrawBedOnUse = destroyStrawBedOnUse;
             copy.noLuckPermsAccess = noLuckPermsAccess;
             copy.noLuckPermsAccessMode = noLuckPermsAccessMode;
             return copy;
@@ -787,6 +834,13 @@ public class SleepMenuMod implements ModInitializer {
             appendComment(sb, "Set to 0 to disable the weather anti-spam limit.");
             appendProperty(sb, "weatherChangeLimit", config.weatherChangeLimit, true);
 
+            appendComment(sb, "Allow players to use Sleep Menu while standing on a straw bed.");
+            appendProperty(sb, "allowStrawBed", config.allowStrawBed, true);
+
+            appendComment(sb, "Destroy the straw bed after a successful Sleep Menu action.");
+            appendComment(sb, "Only applies when allowStrawBed is true and the player is using a straw bed.");
+            appendProperty(sb, "destroyStrawBedOnUse", config.destroyStrawBedOnUse, true);
+
             appendComment(sb, "Fallback access mode when LuckPerms is not installed on the server.");
             appendComment(sb, "Use EVERYONE to allow all players, or OP_ONLY to restrict access to operators.");
             appendProperty(sb, "noLuckPermsAccess", config.noLuckPermsAccess, false);
@@ -799,6 +853,14 @@ public class SleepMenuMod implements ModInitializer {
         }
 
         private static void appendProperty(StringBuilder sb, String key, int value, boolean trailingComma) {
+            sb.append("  \"").append(key).append("\": ").append(value);
+            if (trailingComma) {
+                sb.append(',');
+            }
+            sb.append('\n').append('\n');
+        }
+
+        private static void appendProperty(StringBuilder sb, String key, boolean value, boolean trailingComma) {
             sb.append("  \"").append(key).append("\": ").append(value);
             if (trailingComma) {
                 sb.append(',');
