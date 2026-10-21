@@ -26,7 +26,7 @@ final class SleepMenuClothConfigScreen {
         ConfigBuilder builder = ConfigBuilder.create()
             .setParentScreen(parent)
             .setTitle(Component.literal("Sleep Menu Config"))
-            .setSavingRunnable(() -> SleepMenuMod.applyEditedConfig(config));
+            .setSavingRunnable(() -> SleepMenuMod.applyEditedConfig(config, Minecraft.getInstance().getSingleplayerServer()));
 
         ConfigCategory general = builder.getOrCreateCategory(Component.literal("General"));
         ConfigEntryBuilder entries = builder.entryBuilder();

@@ -10,6 +10,7 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.metadata.ModMetadata;
 import net.fabricmc.loader.api.Version;
@@ -92,8 +93,9 @@ public class SleepMenuMod implements ModInitializer {
     private final Map<UUID, Long> lastActionTickByPlayer = new ConcurrentHashMap<>();
     private final Map<ActionType, ArrayDeque<Long>> recentActionTicksByType = new EnumMap<>(ActionType.class);
 
-    private SleepMenuConfig config;
+    private volatile SleepMenuConfig config;
     private PermissionService permissionService;
+    private long serverTick;
 
     @Override
     public void onInitialize() {
@@ -103,6 +105,11 @@ public class SleepMenuMod implements ModInitializer {
         initializeRateLimitState();
 
         registerCommands();
+        ServerLifecycleEvents.SERVER_STARTING.register(server -> {
+            resetSessionState();
+            applyConfig(SleepMenuConfig.load());
+        });
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> resetSessionState());
         ServerTickEvents.END_SERVER_TICK.register(this::onServerTick);
         UpdateChecker.checkForUpdatesAsync();
 
@@ -119,7 +126,10 @@ public class SleepMenuMod implements ModInitializer {
                         return 0;
                     }
 
-                    reloadConfig(true);
+                    if (!reloadConfig(true)) {
+                        source.sendFailure(Component.literal("[SleepMenu] Config reload failed. Previous settings remain active; check the server log."));
+                        return 0;
+                    }
                     source.sendSuccess(() -> Component.literal("[SleepMenu] Config reloaded."), false);
                     return 1;
                 }))
@@ -160,17 +170,32 @@ public class SleepMenuMod implements ModInitializer {
         return player.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER);
     }
 
-    private void reloadConfig() {
-        reloadConfig(false);
-    }
-
-    private void reloadConfig(boolean viaCommand) {
-        this.config = SleepMenuConfig.load();
-        this.permissionService = new PermissionService(this.config);
-        initializeRateLimitState();
+    private boolean reloadConfig(boolean viaCommand) {
+        SleepMenuConfig loaded;
+        try {
+            loaded = SleepMenuConfig.load();
+        } catch (IllegalStateException e) {
+            LOGGER.error("{} Config reload failed; keeping previous settings.", LOG_PREFIX, e);
+            return false;
+        }
+        applyConfig(loaded);
         if (viaCommand) {
             LOGGER.info("{} Config reloaded via command.", LOG_PREFIX);
         }
+        return true;
+    }
+
+    private void applyConfig(SleepMenuConfig updatedConfig) {
+        this.config = updatedConfig;
+        this.permissionService = new PermissionService(this.config);
+        initializeRateLimitState();
+    }
+
+    private void resetSessionState() {
+        states.clear();
+        lastActionTickByPlayer.clear();
+        initializeRateLimitState();
+        serverTick = 0;
     }
 
     private void initializeRateLimitState() {
@@ -181,6 +206,7 @@ public class SleepMenuMod implements ModInitializer {
     }
 
     private void onServerTick(MinecraftServer server) {
+        serverTick++;
         Set<UUID> online = new HashSet<>();
 
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
@@ -219,7 +245,10 @@ public class SleepMenuMod implements ModInitializer {
         }
 
         states.keySet().retainAll(online);
-        lastActionTickByPlayer.keySet().retainAll(online);
+        lastActionTickByPlayer.values().removeIf(tick -> serverTick - tick >= config.cooldownTicks);
+        for (ArrayDeque<Long> ticks : recentActionTicksByType.values()) {
+            pruneExpiredActionTicks(ticks, serverTick);
+        }
     }
 
     private boolean openMenuForPlayer(ServerPlayer player, boolean fromCommand) {
@@ -282,7 +311,7 @@ public class SleepMenuMod implements ModInitializer {
             return false;
         }
 
-        long nowTick = getCurrentServerTick(server);
+        long nowTick = serverTick;
         long lastTick = lastActionTickByPlayer.getOrDefault(player.getUUID(), Long.MIN_VALUE / 2);
         long elapsed = nowTick - lastTick;
         if (elapsed < config.cooldownTicks) {
@@ -307,7 +336,9 @@ public class SleepMenuMod implements ModInitializer {
             return false;
         }
 
-        lastActionTickByPlayer.put(player.getUUID(), nowTick);
+        if (config.cooldownTicks > 0) {
+            lastActionTickByPlayer.put(player.getUUID(), nowTick);
+        }
         recordSuccessfulAction(action.type, nowTick);
         broadcastAction(server, player, action.broadcastMessage);
         destroyStrawBedAfterUse(player, supportedBed);
@@ -344,10 +375,6 @@ public class SleepMenuMod implements ModInitializer {
         return true;
     }
 
-    private long getCurrentServerTick(MinecraftServer server) {
-        return server.getTickCount();
-    }
-
     private String getAntiSpamBlockMessage(ActionType actionType, long nowTick) {
         int changeLimit = getActionLimit(actionType);
         if (changeLimit <= 0 || config.antiSpamWindowTicks <= 0) {
@@ -367,7 +394,7 @@ public class SleepMenuMod implements ModInitializer {
     }
 
     private void recordSuccessfulAction(ActionType actionType, long nowTick) {
-        if (config.antiSpamWindowTicks <= 0) {
+        if (config.antiSpamWindowTicks <= 0 || getActionLimit(actionType) <= 0) {
             return;
         }
 
@@ -469,16 +496,26 @@ public class SleepMenuMod implements ModInitializer {
     }
 
     static SleepMenuConfig loadConfigForEditing() {
-        return SleepMenuConfig.load().copy();
+        try {
+            return SleepMenuConfig.load().copy();
+        } catch (IllegalStateException e) {
+            LOGGER.error("{} Could not load config for editing; showing current settings.", LOG_PREFIX, e);
+            return INSTANCE.config.copy();
+        }
     }
 
-    static void applyEditedConfig(SleepMenuConfig editedConfig) {
+    static void applyEditedConfig(SleepMenuConfig editedConfig, MinecraftServer server) {
         SleepMenuConfig normalizedConfig = editedConfig.copy();
         normalizedConfig.normalize();
-        normalizedConfig.save();
-
-        if (INSTANCE != null) {
-            INSTANCE.reloadConfig();
+        Runnable apply = () -> {
+            if (normalizedConfig.save() && INSTANCE != null) {
+                INSTANCE.applyConfig(normalizedConfig);
+            }
+        };
+        if (server != null) {
+            server.execute(apply);
+        } else {
+            normalizedConfig.save();
         }
     }
 
@@ -734,7 +771,9 @@ public class SleepMenuMod implements ModInitializer {
 
     static final class SleepMenuConfig {
         private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
-        private static final Path CONFIG_PATH = FabricLoader.getInstance().getConfigDir().resolve("sleepmenu.json");
+        private static Path configPath() {
+            return FabricLoader.getInstance().getConfigDir().resolve("sleepmenu.json");
+        }
 
         int cooldownTicks = 400;
         int antiSpamWindowTicks = 12000;
@@ -746,25 +785,27 @@ public class SleepMenuMod implements ModInitializer {
         transient NoLuckPermsAccessMode noLuckPermsAccessMode = NoLuckPermsAccessMode.EVERYONE;
 
         static SleepMenuConfig load() {
-            SleepMenuConfig config = null;
+            return load(configPath());
+        }
 
-            if (Files.exists(CONFIG_PATH)) {
-                try {
-                    String raw = Files.readString(CONFIG_PATH);
-                    String json = stripJsonComments(raw);
-                    config = GSON.fromJson(json, SleepMenuConfig.class);
-                } catch (IOException | JsonSyntaxException e) {
-                    LOGGER.warn("{} Failed to read config, using defaults.", LOG_PREFIX, e);
+        static SleepMenuConfig load(Path path) {
+            if (Files.notExists(path)) {
+                SleepMenuConfig defaults = new SleepMenuConfig();
+                defaults.save(path);
+                return defaults;
+            }
+
+            try {
+                String json = stripJsonComments(Files.readString(path));
+                SleepMenuConfig loaded = GSON.fromJson(json, SleepMenuConfig.class);
+                if (loaded == null) {
+                    throw new JsonSyntaxException("Expected a configuration object.");
                 }
+                loaded.normalize();
+                return loaded;
+            } catch (IOException | JsonSyntaxException e) {
+                throw new IllegalStateException("Could not read config " + path + "; the file was not overwritten.", e);
             }
-
-            if (config == null) {
-                config = new SleepMenuConfig();
-            }
-
-            config.normalize();
-            config.save();
-            return config;
         }
 
         SleepMenuConfig copy() {
@@ -806,12 +847,18 @@ public class SleepMenuMod implements ModInitializer {
             noLuckPermsAccess = noLuckPermsAccessMode.name();
         }
 
-        void save() {
+        boolean save() {
+            return save(configPath());
+        }
+
+        private boolean save(Path path) {
             try {
-                Files.createDirectories(CONFIG_PATH.getParent());
-                Files.writeString(CONFIG_PATH, toCommentedJson(this));
+                Files.createDirectories(path.toAbsolutePath().getParent());
+                Files.writeString(path, toCommentedJson(this));
+                return true;
             } catch (IOException e) {
-                LOGGER.error("{} Failed to write config file: {}", LOG_PREFIX, CONFIG_PATH, e);
+                LOGGER.error("{} Failed to write config file: {}", LOG_PREFIX, path, e);
+                return false;
             }
         }
 
