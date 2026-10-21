@@ -42,6 +42,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
@@ -796,15 +797,52 @@ public class SleepMenuMod implements ModInitializer {
             }
 
             try {
-                String json = stripJsonComments(Files.readString(path));
-                SleepMenuConfig loaded = GSON.fromJson(json, SleepMenuConfig.class);
-                if (loaded == null) {
+                String original = Files.readString(path);
+                String json = stripJsonComments(original);
+                JsonElement root = GSON.fromJson(json, JsonElement.class);
+                if (!(root instanceof JsonObject properties)) {
                     throw new JsonSyntaxException("Expected a configuration object.");
                 }
+                SleepMenuConfig loaded = GSON.fromJson(properties, SleepMenuConfig.class);
                 loaded.normalize();
+                addMissingOptions(path, original, json, properties);
                 return loaded;
             } catch (IOException | JsonSyntaxException e) {
                 throw new IllegalStateException("Could not read config " + path + "; the file was not overwritten.", e);
+            }
+        }
+
+        private static void addMissingOptions(Path path, String original, String json, JsonObject properties) throws IOException {
+            JsonObject defaults = GSON.toJsonTree(new SleepMenuConfig()).getAsJsonObject();
+            StringBuilder additions = new StringBuilder();
+            for (Map.Entry<String, JsonElement> entry : defaults.entrySet()) {
+                if (properties.has(entry.getKey())) {
+                    continue;
+                }
+                if (!additions.isEmpty()) {
+                    additions.append(',');
+                }
+                additions.append("\n  ").append(GSON.toJson(entry.getKey())).append(": ")
+                    .append(GSON.toJson(entry.getValue()));
+            }
+            if (additions.isEmpty()) {
+                return;
+            }
+            if (!properties.isEmpty()) {
+                additions.append(',');
+            }
+            additions.append('\n');
+
+            // Comment stripping preserves offsets so the original text can remain intact.
+            int insertion = json.indexOf('{') + 1;
+            String migrated = original.substring(0, insertion) + additions + original.substring(insertion);
+            Path target = path.toAbsolutePath();
+            Path temporary = Files.createTempFile(target.getParent(), "sleepmenu-", ".tmp");
+            try {
+                Files.writeString(temporary, migrated);
+                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } finally {
+                Files.deleteIfExists(temporary);
             }
         }
 
@@ -938,6 +976,8 @@ public class SleepMenuMod implements ModInitializer {
                     if (current == '\n' || current == '\r') {
                         inLineComment = false;
                         sb.append(current);
+                    } else {
+                        sb.append(' ');
                     }
                     continue;
                 }
@@ -945,7 +985,10 @@ public class SleepMenuMod implements ModInitializer {
                 if (inBlockComment) {
                     if (current == '*' && next == '/') {
                         inBlockComment = false;
+                        sb.append("  ");
                         i++;
+                    } else {
+                        sb.append(current == '\n' || current == '\r' ? current : ' ');
                     }
                     continue;
                 }
@@ -970,12 +1013,14 @@ public class SleepMenuMod implements ModInitializer {
 
                 if (current == '/' && next == '/') {
                     inLineComment = true;
+                    sb.append("  ");
                     i++;
                     continue;
                 }
 
                 if (current == '/' && next == '*') {
                     inBlockComment = true;
+                    sb.append("  ");
                     i++;
                     continue;
                 }
@@ -983,6 +1028,9 @@ public class SleepMenuMod implements ModInitializer {
                 sb.append(current);
             }
 
+            if (inBlockComment) {
+                throw new JsonSyntaxException("Unterminated block comment.");
+            }
             return sb.toString();
         }
     }
