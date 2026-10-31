@@ -15,6 +15,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.metadata.ModMetadata;
 import net.fabricmc.loader.api.Version;
 import net.minecraft.ChatFormatting;
+import net.minecraft.SharedConstants;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
@@ -755,10 +756,7 @@ public class SleepMenuMod implements ModInitializer {
         }
 
         private static String currentMinecraftVersion() {
-            return FabricLoader.getInstance()
-                .getModContainer("minecraft")
-                .map(container -> container.getMetadata().getVersion().getFriendlyString())
-                .orElse(null);
+            return SharedConstants.getCurrentVersion().id();
         }
 
         private record VersionCandidate(String versionNumber, Instant publishedAt) {
