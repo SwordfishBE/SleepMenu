@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "sleepmenu-test",
+  "version": "1.0.0",
+  "name": "Sleep Menu Client Tests",
+  "environment": "client",
+  "entrypoints": {
+    "fabric-client-gametest": ["net.sleepmenu.ConfigNoticeClientTest"]
+  }
+}
