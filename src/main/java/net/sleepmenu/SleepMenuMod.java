@@ -6,11 +6,11 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonSyntaxException;
-import com.mojang.brigadier.arguments.StringArgumentType;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.permission.v1.PermissionContextOwner;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.metadata.ModMetadata;
 import net.fabricmc.loader.api.Version;
@@ -18,11 +18,14 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.SharedConstants;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.StringArgument;
+import net.minecraft.commands.suggestions.SuggestionProviders;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.permissions.PermissionSet;
@@ -70,14 +73,15 @@ public class SleepMenuMod implements ModInitializer {
     private static final String LOG_PREFIX = "[" + MOD_NAME + "]";
     private static SleepMenuMod INSTANCE;
 
-    private static final String PERM_USE = "sleepmenu.use";
-    private static final String PERM_TIME_DAY = "sleepmenu.time.day";
-    private static final String PERM_TIME_MIDNIGHT = "sleepmenu.time.midnight";
-    private static final String PERM_TIME_NIGHT = "sleepmenu.time.night";
-    private static final String PERM_TIME_NOON = "sleepmenu.time.noon";
-    private static final String PERM_WEATHER_CLEAR = "sleepmenu.weather.clear";
-    private static final String PERM_WEATHER_RAIN = "sleepmenu.weather.rain";
-    private static final String PERM_WEATHER_THUNDER = "sleepmenu.weather.thunder";
+    // LuckPerms maps Fabric's namespace:path to the existing namespace.path node.
+    private static final Identifier PERM_USE = Identifier.fromNamespaceAndPath(MOD_ID, "use");
+    private static final Identifier PERM_TIME_DAY = Identifier.fromNamespaceAndPath(MOD_ID, "time.day");
+    private static final Identifier PERM_TIME_MIDNIGHT = Identifier.fromNamespaceAndPath(MOD_ID, "time.midnight");
+    private static final Identifier PERM_TIME_NIGHT = Identifier.fromNamespaceAndPath(MOD_ID, "time.night");
+    private static final Identifier PERM_TIME_NOON = Identifier.fromNamespaceAndPath(MOD_ID, "time.noon");
+    private static final Identifier PERM_WEATHER_CLEAR = Identifier.fromNamespaceAndPath(MOD_ID, "weather.clear");
+    private static final Identifier PERM_WEATHER_RAIN = Identifier.fromNamespaceAndPath(MOD_ID, "weather.rain");
+    private static final Identifier PERM_WEATHER_THUNDER = Identifier.fromNamespaceAndPath(MOD_ID, "weather.thunder");
 
     private static final List<MenuAction> MENU_ACTIONS = List.of(
         MenuAction.time("day", "Day", 1000L, PERM_TIME_DAY, "Made it day"),
@@ -140,14 +144,14 @@ public class SleepMenuMod implements ModInitializer {
                     return openMenuForPlayer(player, true) ? 1 : 0;
                 }))
                 .then(Commands.literal("set")
-                    .then(Commands.argument("option", StringArgumentType.word())
-                        .suggests((context, builder) -> {
+                    .then(Commands.argument("option", StringArgument.word())
+                        .suggests(SuggestionProviders.serverOnly((server, context, builder) -> {
                             for (MenuAction action : MENU_ACTIONS) {
                                 builder.suggest(action.id);
                             }
                             return builder.buildFuture();
-                        })
-                        .executes(context -> executeSetCommand(context.getSource(), StringArgumentType.getString(context, "option")))))
+                        }))
+                        .executes(context -> executeSetCommand(context.getSource(), StringArgument.getString(context, "option")))))
         ));
     }
 
@@ -541,10 +545,10 @@ public class SleepMenuMod implements ModInitializer {
         private final long targetTime;
         private final boolean raining;
         private final boolean thundering;
-        private final String permissionNode;
+        private final Identifier permissionNode;
         private final String broadcastMessage;
 
-        private MenuAction(String id, String label, ActionType type, long targetTime, boolean raining, boolean thundering, String permissionNode, String broadcastMessage) {
+        private MenuAction(String id, String label, ActionType type, long targetTime, boolean raining, boolean thundering, Identifier permissionNode, String broadcastMessage) {
             this.id = id;
             this.label = label;
             this.type = type;
@@ -555,11 +559,11 @@ public class SleepMenuMod implements ModInitializer {
             this.broadcastMessage = broadcastMessage;
         }
 
-        private static MenuAction time(String id, String label, long targetTime, String permissionNode, String broadcastMessage) {
+        private static MenuAction time(String id, String label, long targetTime, Identifier permissionNode, String broadcastMessage) {
             return new MenuAction(id, label, ActionType.TIME, targetTime, false, false, permissionNode, broadcastMessage);
         }
 
-        private static MenuAction weather(String id, String label, boolean raining, boolean thundering, String permissionNode, String broadcastMessage) {
+        private static MenuAction weather(String id, String label, boolean raining, boolean thundering, Identifier permissionNode, String broadcastMessage) {
             return new MenuAction(id, label, ActionType.WEATHER, 0L, raining, thundering, permissionNode, broadcastMessage);
         }
     }
@@ -576,13 +580,13 @@ public class SleepMenuMod implements ModInitializer {
             }
         }
 
-        private boolean hasPermission(ServerPlayer player, String node) {
+        private boolean hasPermission(ServerPlayer player, Identifier node) {
             boolean fallbackAllowed = switch (config.noLuckPermsAccessMode) {
                 case EVERYONE -> true;
                 case OP_ONLY -> player.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER);
             };
 
-            return me.lucko.fabric.api.permissions.v0.Permissions.check(player, node, fallbackAllowed);
+            return ((PermissionContextOwner) player).checkPermission(node, fallbackAllowed);
         }
     }
 

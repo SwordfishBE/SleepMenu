@@ -25,7 +25,6 @@ repositories {
     maven { url = 'https://maven.fabricmc.net/' }
     maven { url = 'https://maven.terraformersmc.com/releases/' }
     maven { url = 'https://maven.shedaniel.me/' }
-    maven { url = 'https://repo.papermc.io/repository/maven-public/' }
     mavenCentral()
 }
 
@@ -34,8 +33,6 @@ dependencies {
 
     implementation "net.fabricmc:fabric-loader:${project.loader_version}"
     implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
-    implementation "me.lucko:fabric-permissions-api:0.7.0"
-    include "me.lucko:fabric-permissions-api:0.7.0"
     clientCompileOnly "com.terraformersmc:modmenu:${project.modmenu_version}"
     clientRuntimeOnly "com.terraformersmc:modmenu:${project.modmenu_version}"
 
@@ -77,16 +74,23 @@ tasks.named('test') {
     useJUnitPlatform()
 }
 
-if (project.hasProperty('clientTests')) {
+if (project.hasProperty('clientTests') || project.hasProperty('serverTests')) {
     fabricApi {
         configureTests {
             createSourceSet = true
             modId = 'sleepmenu-test'
-            enableGameTests = false
-            enableClientGameTests = true
+            enableGameTests = project.hasProperty('serverTests')
+            enableClientGameTests = project.hasProperty('clientTests')
             eula = true
         }
     }
+}
+if (project.hasProperty('serverTests')) {
+    loom.runs.named('gameTest') {
+        runDir "build/run/${project.minecraft_version}-server-test"
+    }
+}
+if (project.hasProperty('clientTests')) {
     sourceSets.gametest.java.srcDir('src/clientTest/java')
     sourceSets.gametest.compileClasspath += sourceSets.client.output
     sourceSets.gametest.compileClasspath += sourceSets.client.compileClasspath
@@ -106,7 +110,7 @@ tasks.register('sourceZip', Zip) {
             include 'src/**', 'gradle/**', '.github/**'
             include 'build.gradle', 'settings.gradle', 'gradle.properties'
             include 'gradlew', 'gradlew.bat', '.gitignore', '.gitattributes'
-            include 'LICENSE', 'README.md', 'CHANGELOG.md'
+            include 'LICENSE', 'README.md', 'CHANGELOG.md', 'SNAPSHOT-8-REVIEW.md'
         }
     }
 }
